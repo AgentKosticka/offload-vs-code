@@ -1,0 +1,163 @@
+{
+  "name": "offload-vs-code",
+  "displayName": "Offload",
+  "icon": "icon.png",
+  "description": "Run actions from installed Offload extensions and browse CLI commands in VS Code.",
+  "version": "0.1.0",
+  "publisher": "AgentKosticka",
+  "private": true,
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/AgentKosticka/Offload",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AgentKosticka/offload-vs-code.git"
+  },
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Offload can send project files to your build server and run project code."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The Offload CLI needs a project folder on disk."
+    }
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "offload.build",
+        "category": "Offload",
+        "title": "Build"
+      },
+      {
+        "command": "offload.test",
+        "category": "Offload",
+        "title": "Test"
+      },
+      {
+        "command": "offload.clean",
+        "category": "Offload",
+        "title": "Clean"
+      },
+      {
+        "command": "offload.run",
+        "category": "Offload",
+        "title": "Run"
+      },
+      {
+        "command": "offload.runAction",
+        "category": "Offload",
+        "title": "Run Action…"
+      },
+      {
+        "command": "offload.plan",
+        "category": "Offload",
+        "title": "Plan Action…"
+      },
+      {
+        "command": "offload.inputs",
+        "category": "Offload",
+        "title": "Run Action with Inputs…"
+      },
+      {
+        "command": "offload.commands",
+        "category": "Offload",
+        "title": "More Commands…"
+      },
+      {
+        "command": "offload.install",
+        "category": "Offload",
+        "title": "Install Extension…"
+      }
+    ],
+    "configuration": {
+      "title": "Offload",
+      "properties": {
+        "offload.executablePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "offload",
+          "description": "Path to the Offload CLI. By default, look for offload on PATH and then in ~/.local/bin."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "offload.build",
+          "when": "offload.action.build"
+        },
+        {
+          "command": "offload.test",
+          "when": "offload.action.test"
+        },
+        {
+          "command": "offload.clean",
+          "when": "offload.action.clean"
+        },
+        {
+          "command": "offload.run",
+          "when": "offload.action.run"
+        },
+        {
+          "command": "offload.plan",
+          "when": "offload.hasActions"
+        },
+        {
+          "command": "offload.inputs",
+          "when": "offload.hasInputs"
+        },
+        {
+          "command": "offload.install",
+          "when": "!offload.hasActions"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "offload",
+        "required": [
+          "action",
+          "extension"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Offload action name."
+          },
+          "extension": {
+            "type": "string",
+            "description": "Installed Offload extension name."
+          }
+        },
+        "when": "processExecutionSupported"
+      }
+    ]
+  },
+  "files": [
+    "icon.png",
+    "extension.js",
+    "README.md",
+    "LICENSE",
+    "cli.js",
+    "picker.js",
+    "terminal.js"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ]
+}
