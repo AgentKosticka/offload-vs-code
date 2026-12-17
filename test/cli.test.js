@@ -41,3 +41,38 @@ echo '{"version":1,"commands":[],"extensions":[],"installed":[]}'
   assert.deepEqual((await discover(cli, dir)).extensions, []);
   await assert.rejects(findCLI(dir + '/missing'), /executablePath/);
 });
+
+test('permission manager scopes actions to the folder and waits for confirmation', async () => {
+  const { managePermissions, isStreamingCommand } = require('../cli');
+  assert.equal(isStreamingCommand(['permissions', 'list']), false);
+  for (const [choice, answer, expected] of [
+    [0, undefined, null], [0, 'Revoke', ['revoke', 'offload/frc']], [1, 'Reset All', ['reset']]
+  ]) {
+    const calls = [];
+    const window = {
+      showQuickPick: items => items[choice],
+      showWarningMessage: (_, opts) => {
+        assert.ok(opts.modal);
+        assert.match(opts.detail, /project path/);
+        return answer;
+      },
+      showInformationMessage() {}
+    };
+    await managePermissions(window, 'offload', '/project path', async (_, args, options) => {
+      assert.equal(options.cwd, '/project path');
+      calls.push(args.slice(3));
+      return { stdout: JSON.stringify(calls.length === 1 ?
+        [{ name: 'offload/frc', detail: 'Build reuse' }] : { revoked: 1, warnings: [] }) };
+    });
+    assert.deepEqual(calls, expected ? [['list'], [...expected, '--yes']] : [['list']]);
+  }
+});
+
+test('backend selection respects explicit destinations and rejects removed workers', () => {
+  const { backendArgs, isStreamingCommand } = require('../cli');
+  const data = { servers: ['dev'] };
+  assert.deepEqual(backendArgs(undefined, data), []);
+  assert.deepEqual(backendArgs('remote:dev', data), ['--server', 'dev']);
+  assert.throws(() => backendArgs('remote:removed', data));
+  assert.equal(isStreamingCommand(['--server', 'dev', 'build']), true);
+});

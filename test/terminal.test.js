@@ -98,3 +98,77 @@ rl.on('line', line => {
   assert.match(output, /\x1b\[31mwarn\r\n\x1b\[0m/);
   assert.match(output, /Job completed/);
 });
+
+test('approval owns stdin until acceptance, then the latest terminal size is sent', async () => {
+  const { EventEmitter } = require('node:events');
+  const proc = new EventEmitter();
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  const messages = [];
+  proc.stdin = { writable: true, write: line => messages.push(JSON.parse(line)) };
+  let decide;
+  const pty = createPseudoterminal({
+    args: ['build'], spawnFn: () => proc, write() {}, close() {},
+    onPrompt: () => new Promise(resolve => { decide = resolve; })
+  });
+  const emit = kind => proc.stdout.emit('data', JSON.stringify({ kind }) + '\n');
+  pty.open();
+  pty.setDimensions({ rows: 20, columns: 60 });
+  emit('prompt');
+  pty.setDimensions({ rows: 30, columns: 90 });
+  pty.handleInput('no\r');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, []);
+  decide(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, [{ kind: 'prompt', text: 'yes' }]);
+  emit('accepted');
+  assert.deepEqual(messages[1], { kind: 'resize', rows: 30, cols: 90 });
+  emit('prompt');
+  decide(false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages[2], { kind: 'prompt', text: 'no' });
+});
+
+test('compiler progress and freshness survive a fast task exit', () => {
+  const { EventEmitter } = require('node:events');
+  const proc = new EventEmitter();
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  let output = '';
+  let exit;
+  const pty = createPseudoterminal({
+    args: ['build'], spawnFn: () => proc,
+    write: text => { output += text; }, close: code => { exit = code; }
+  });
+  pty.open();
+  proc.stdout.emit('data', '{"kind":"progress","text":"Checking cached GCC 12"}\n');
+  assert.match(output, /Checking cached GCC 12/);
+  proc.stdout.emit('data', '{"kind":"fresh","text":"build UP-TO-DATE"}');
+  proc.emit('close', 0);
+  assert.match(output, /Codebase up to date \(build UP-TO-DATE\)/);
+  assert.equal(exit, 0);
+});
+
+test('compiler picker sends only the chosen index or cancellation', async () => {
+  const { EventEmitter } = require('node:events');
+  const proc = new EventEmitter();
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  const messages = [];
+  proc.stdin = { writable: true, write: line => messages.push(JSON.parse(line)) };
+  let decide;
+  const pty = createPseudoterminal({
+    args: ['build'], spawnFn: () => proc, write() {}, close() {},
+    onCompilerChoice: () => new Promise(resolve => { decide = resolve; })
+  });
+  pty.open();
+  for (const index of [1, undefined]) {
+    proc.stdout.emit('data', '{"kind":"compiler-choice","text":"Choose","data":["Download","Cached"]}\n');
+    await new Promise(resolve => setImmediate(resolve));
+    pty.setDimensions({ rows: 24, columns: 80 });
+    decide(index);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual(messages, [{kind:'compiler-choice', text:'2'}, {kind:'compiler-choice', text:''}]);
+});

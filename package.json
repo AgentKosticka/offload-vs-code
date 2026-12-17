@@ -3,7 +3,7 @@
   "displayName": "Offload",
   "icon": "icon.png",
   "description": "Run actions from installed Offload extensions and browse CLI commands in VS Code.",
-  "version": "0.1.0",
+  "version": "0.1.7",
   "publisher": "AgentKosticka",
   "private": true,
   "license": "Apache-2.0",
@@ -34,6 +34,16 @@
   "main": "./extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "offload.backend",
+        "category": "Offload",
+        "title": "Select Worker"
+      },
+      {
+        "command": "offload.permissions",
+        "category": "Offload",
+        "title": "Manage Permissions"
+      },
       {
         "command": "offload.build",
         "category": "Offload",

@@ -2,13 +2,23 @@
 
 Press **Ctrl+P**, type **`>Offload`**, and choose **Build**, **Test**, or **Clean**. The matching Offload command runs from the project root in VS Code's integrated terminal. No task configuration is required.
 
+Use **Offload: Select Worker** to save a remote server for the workspace folder. **Default worker** follows the CLI default. If a saved server disappears, select another worker. For local builds use the native project tools.
+
+For WPILib 2027 SystemCore projects, enable desktop support in `build.gradle`, then run **Offload: Build** and **Offload: Test** for the remote build and Catch2 checks. Launch simulation locally from WPILib. For CMake, follow the [native ccache setup](https://github.com/AgentKosticka/offload-cmake#share-compilation-results-with-native-cmake) to reuse remote compilation results.
+
+## Manage project permissions
+
+Open **Offload: Manage Permissions** in the Command Palette to see saved approvals for the active project. Select an integration or `offload.yaml` to revoke one approval, or choose **Reset all project approvals**. Confirm the project path before proceeding.
+
+The CLI undoes managed setup edits where safe and reports files that need manual review. Installed extensions, cached data and other checkouts are unaffected. A later build will request approval again.
+
 ## Installation
 
 Download the VSIX from the [latest release](https://github.com/AgentKosticka/offload-vs-code/releases/latest). In VS Code, run **Extensions: Install from VSIX…** from the Command Palette and select the downloaded file.
 
 ## Setup
 
-1. Install the [Offload CLI](https://github.com/AgentKosticka/Offload) on the Linux machine where the workspace is open. Use a build with `offload --discover` for project detection.
+1. Install the [Offload CLI](https://github.com/AgentKosticka/Offload) on the Linux machine where the workspace is open. Use Core 1.0.0-beta.5 or later for worker selection, project permissions and toolchain prompts.
 2. Configure a server with `offload setup` and install a project extension, for example `offload extension install cmake`. **Offload: Install Extension…** opens the CLI's installer when no actions match.
 3. Open and trust the project folder. Save changes before running. In multi-root workspaces, Offload uses the active file's folder or asks which folder to use.
 

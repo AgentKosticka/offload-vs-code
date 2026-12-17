@@ -36,16 +36,25 @@ function buildStreamArgs(args) {
   return ['--json', '--pty', ...args];
 }
 
-function createPseudoterminal({ cli, args, cwd, label, write, close, onPrompt, spawnFn }) {
+function createPseudoterminal({ cli, args, cwd, label, write, close, onPrompt, onCompilerChoice, spawnFn }) {
   let proc = null;
   let closed = false;
   let streaming = false;
+  let accepted = false;
+  let pendingSize = null;
+
+  function resize(dimensions) {
+    if (!dimensions || closed || !proc?.stdin?.writable) return;
+    proc.stdin.write(JSON.stringify({ kind: 'resize', rows: dimensions.rows, cols: dimensions.columns }) + '\n');
+  }
+  let progressTimer;
   let statusVisible = false;
   let finalCode = 125;
   const spawnArgs = buildStreamArgs(args);
   const usePTY = spawnArgs.includes('--pty');
 
   function clearStatus() {
+    clearInterval(progressTimer);
     if (statusVisible) {
       write(ANSI.clearLine);
       statusVisible = false;
@@ -53,11 +62,38 @@ function createPseudoterminal({ cli, args, cwd, label, write, close, onPrompt, s
   }
 
   function handleEvent(ev) {
+    if (closed) return;
     switch (ev.kind) {
+      case 'progress': {
+        clearStatus();
+        const started = Date.now();
+        write(`  ${ANSI.boldCyan}›${ANSI.reset} ${crlf(ev.text)}\r\n`);
+        progressTimer = setInterval(() => {
+          statusVisible = true;
+          write(`${ANSI.clearLine}    ${ANSI.dim}Working… ${Math.floor((Date.now() - started) / 1000)}s${ANSI.reset}`);
+        }, 1000);
+        break;
+      }
       case 'workspace':
+        clearStatus();
         write(`  ${ANSI.boldCyan}◆ OFFLOAD${ANSI.reset}  ${ANSI.dim}/${ANSI.reset}  ${ANSI.bold}${label}${ANSI.reset}\r\n  ${ANSI.dim}${crlf(ev.text || '')}${ANSI.reset}\r\n\r\n`);
         break;
+      case 'toolchain':
+        clearStatus();
+        write(`  ${ANSI.boldCyan}›${ANSI.reset} ${crlf(ev.text)}\r\n`);
+        break;
+      case 'fresh':
+        clearStatus();
+        finalCode = 0;
+        if (!ev.text?.includes('Codebase up to date')) {
+          ev.text = 'Codebase up to date' + (ev.text ? ' (' + ev.text + ')' : '');
+        }
+        write(`  ${ANSI.boldGreen}✓${ANSI.reset} ${crlf(ev.text)}\r\n`);
+        break;
       case 'accepted':
+        accepted = true;
+        resize(pendingSize);
+        pendingSize = null;
         clearStatus();
         write(`  ${ANSI.boldGreen}✓${ANSI.reset} Workspace synchronized  ${crlf(ev.text || '')}\r\n  ${ANSI.boldCyan}›${ANSI.reset} Job  ${ev.id || ''}\r\n`);
         break;
@@ -67,16 +103,28 @@ function createPseudoterminal({ cli, args, cwd, label, write, close, onPrompt, s
           statusVisible = true;
         }
         break;
+      case 'compiler-choice':
+        clearStatus();
+        write(`  ${ANSI.boldCyan}›${ANSI.reset} ${crlf(ev.text)}\r\n`);
+        Promise.resolve().then(() => onCompilerChoice?.(ev.text, ev.data))
+          .catch(() => undefined)
+          .then(index => {
+            if (!closed && proc?.stdin?.writable) {
+              const text = Number.isInteger(index) ? String(index + 1) : '';
+              proc.stdin.write(JSON.stringify({ kind: 'compiler-choice', text }) + '\n');
+            }
+          });
+        break;
       case 'prompt':
         clearStatus();
         Promise.resolve(onPrompt ? onPrompt(ev.text || '') : false)
           .then(yes => {
-            if (proc?.stdin?.writable) {
+            if (!closed && proc?.stdin?.writable) {
               proc.stdin.write(JSON.stringify({ kind: 'prompt', text: yes ? 'yes' : 'no' }) + '\n');
             }
           })
           .catch(() => {
-            if (proc?.stdin?.writable) {
+            if (!closed && proc?.stdin?.writable) {
               proc.stdin.write(JSON.stringify({ kind: 'prompt', text: 'no' }) + '\n');
             }
           });
@@ -176,24 +224,28 @@ function createPseudoterminal({ cli, args, cwd, label, write, close, onPrompt, s
         }
         if (!closed) {
           closed = true;
+          clearStatus();
           close(code ?? finalCode);
         }
       });
     },
 
     handleInput(data) {
-      if (proc?.stdin?.writable) {
+      if (!accepted) return;
+      if (!closed && proc?.stdin?.writable) {
         proc.stdin.write(JSON.stringify({ kind: 'stdin', text: data }) + '\n');
       }
     },
 
     setDimensions(dimensions) {
-      if (proc?.stdin?.writable && dimensions?.rows > 0 && dimensions?.columns > 0) {
-        proc.stdin.write(JSON.stringify({ kind: 'resize', rows: dimensions.rows, cols: dimensions.columns }) + '\n');
-      }
+      if (!(dimensions?.rows > 0 && dimensions?.columns > 0)) return;
+      // Until acceptance, only approval responses belong on the CLI input pipe.
+      if (accepted) resize(dimensions);
+      else pendingSize = dimensions;
     },
 
     close() {
+      clearStatus();
       closed = true;
       if (proc && !proc.killed) {
         proc.kill('SIGINT');

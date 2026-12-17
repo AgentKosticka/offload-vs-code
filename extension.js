@@ -1,10 +1,12 @@
 'use strict';
 
 const vscode = require('vscode');
-const { actionsFor, discover, findCLI, isStreamingCommand, supportsPTY } = require('./cli');
+const { backendArgs, actionsFor, discover, findCLI, managePermissions, isStreamingCommand, supportsPTY } = require('./cli');
 const { chooseAction, chooseCommand } = require('./picker');
 const { createPseudoterminal } = require('./terminal');
 
+let locations;
+const locationKey = folder => 'backend.' + folder.uri.toString();
 const shortcuts = ['build', 'test', 'clean', 'run'];
 
 function folders() {
@@ -20,17 +22,28 @@ function executable() {
 async function project(folder) {
   const cli = await executable();
   const data = await discover(cli, folder.uri.fsPath);
-  return { cli, folder, data, actions: actionsFor(data) };
+  const actions = actionsFor(data);
+  const location = locations.get(locationKey(folder));
+  for (const action of actions) action.args.push(...backendArgs(location, data));
+  return { cli, folder, data, actions };
 }
 
 function taskFor({ cli, folder, data }, args, label, definition) {
   const execution = (supportsPTY(data) && isStreamingCommand(args))
     ? new vscode.CustomExecution(async () => {
+      // VS Code can rerun a cached task after the folder worker changes.
+      let currentArgs = args;
+      if (definition.type === 'offload') {
+        const current = await project(folder);
+        const item = current.actions.find(a => a.action === definition.action && a.extension === definition.extension);
+        if (!item) throw new Error('Offload action is no longer available.');
+        currentArgs = item.args;
+      }
       const writeEmitter = new vscode.EventEmitter();
       const closeEmitter = new vscode.EventEmitter();
       const pty = createPseudoterminal({
         cli,
-        args,
+        args: currentArgs,
         cwd: folder.uri.fsPath,
         label,
         write: text => writeEmitter.fire(text),
@@ -39,8 +52,18 @@ function taskFor({ cli, folder, data }, args, label, definition) {
           writeEmitter.dispose();
           closeEmitter.dispose();
         },
+        onCompilerChoice: async (title, labels) => {
+          const choice = await vscode.window.showQuickPick(
+            labels.map((label, index) => ({ label, index })),
+            { title: 'Choose a toolchain · Change later with --reselect-compiler', placeHolder: title, ignoreFocusOut: true }
+          );
+          return choice?.index;
+        },
         onPrompt: async text => {
-          const answer = await vscode.window.showWarningMessage(text, { modal: true }, 'Approve');
+          const [title, ...details] = text.split('\n');
+          const answer = await vscode.window.showWarningMessage(
+            title, { modal: true, detail: details.join('\n').trim() }, 'Approve'
+          );
           return answer === 'Approve';
         }
       });
@@ -59,6 +82,7 @@ function taskFor({ cli, folder, data }, args, label, definition) {
   task.presentationOptions = {
     reveal: vscode.TaskRevealKind.Always,
     panel: vscode.TaskPanelKind.Dedicated,
+    close: false,
     focus: true
   };
   return task;
@@ -98,6 +122,20 @@ async function invoke(mode, action) {
     await vscode.window.showWorkspaceFolderPick({ placeHolder: 'Choose a project for Offload' });
   if (!folder) return;
   try {
+    if (mode === 'backend') {
+      const data = await discover(await executable(), folder.uri.fsPath);
+      const choice = await vscode.window.showQuickPick([
+        { label: 'Default worker', description: data.defaultServer, value: undefined },
+        ...(data.servers || []).map(name => ({ label: name, description: 'Remote', value: 'remote:' + name }))
+      ], { title: 'Remote worker for ' + folder.name, placeHolder: 'Applies to build, test and clean' });
+      if (!choice) return;
+      await locations.update(locationKey(folder), choice.value);
+      return refresh();
+    }
+    if (mode === 'permissions') {
+      await managePermissions(vscode.window, await executable(), folder.uri.fsPath);
+      return refresh();
+    }
     const p = await project(folder);
     if (p.data.warnings?.length && !action) vscode.window.showWarningMessage(p.data.warnings.join('\n'));
     let task;
@@ -119,11 +157,12 @@ async function invoke(mode, action) {
 }
 
 function activate(context) {
+  locations = context.workspaceState;
   const add = (...items) => context.subscriptions.push(...items);
   const register = (id, handler) => add(vscode.commands.registerCommand('offload.' + id, handler));
   for (const action of shortcuts) register(action, () => invoke('run', action));
   register('runAction', name => invoke('run', typeof name === 'string' ? name : undefined));
-  for (const mode of ['plan', 'inputs', 'commands', 'install']) register(mode, () => invoke(mode));
+  for (const mode of ['backend', 'plan', 'inputs', 'commands', 'install', 'permissions']) register(mode, () => invoke(mode));
 
   // Task names, unlike Command Palette titles, can be supplied at runtime.
   add(vscode.tasks.registerTaskProvider('offload', {

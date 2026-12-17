@@ -105,7 +105,7 @@ function splitArgs(line) {
 }
 
 const localCommands = new Set([
-  'setup', 'server', 'config', 'extension', 'init', 'version',
+  'permissions', 'setup', 'server', 'config', 'extension', 'init', 'version',
   'doctor', 'jobs', 'cancel', 'fetch', 'cache', 'workspace', 'plan'
 ]);
 
@@ -144,4 +144,52 @@ function isStreamingCommand(args) {
   return firstPositional === 'logs' || !localCommands.has(firstPositional);
 }
 
-module.exports = { findCLI, discover, actionsFor, splitArgs, supportsPTY, isStreamingCommand };
+async function managePermissions(window, executable, cwd, execute = exec) {
+  async function run(...args) {
+    try {
+      const { stdout } = await execute(executable,
+        ['--json', '--non-interactive', 'permissions', ...args], { cwd });
+      return JSON.parse(stdout);
+    } catch (error) {
+      throw new Error(error.stderr?.trim() || error.message);
+    }
+  }
+  const grants = await run('list');
+  if (!grants.length) {
+    return window.showInformationMessage(`No saved Offload approvals for ${cwd}.`);
+  }
+  const items = grants.map(({ name, detail }) => ({
+    label: name, detail, args: ['revoke', name]
+  }));
+  items.push({ label: 'Reset all project approvals', detail: cwd, args: ['reset'] });
+  const selected = await window.showQuickPick(items, {
+    title: 'Offload: Manage Permissions', placeHolder: `Choose an approval to revoke in ${cwd}`,
+    matchOnDetail: true
+  });
+  if (!selected) return;
+  const reset = selected.args[0] === 'reset';
+  const action = reset ? 'Reset All' : 'Revoke';
+  const summary = reset ? grants.map(g => g.name + ' — ' + g.detail).join('\n') : selected.detail;
+  const answer = await window.showWarningMessage(
+    reset ? 'Reset all Offload approvals for this project?' : `Revoke ${selected.label}?`,
+    { modal: true, detail: `${cwd}\n\n${summary}\n\nOffload will undo managed setup edits where safe. Future builds will ask again. Installed extensions and caches will remain.` },
+    action
+  );
+  if (answer !== action) return;
+  const result = await run(...selected.args, '--yes');
+  const message = `Revoked ${result.revoked} Offload approval(s) for ${cwd}.`;
+  if (result.warnings.length) {
+    return window.showWarningMessage(message, { modal: true, detail: result.warnings.join('\n') });
+  }
+  return window.showInformationMessage(message);
+}
+
+function backendArgs(location, data) {
+  if (!location) return [];
+  if (!location.startsWith('remote:') || !data.servers?.includes(location.slice(7))) {
+    throw new Error('Saved worker unavailable. Run Offload: Select Worker.');
+  }
+  return ['--server', location.slice(7)];
+}
+
+module.exports = { backendArgs, managePermissions, findCLI, discover, actionsFor, splitArgs, supportsPTY, isStreamingCommand };
